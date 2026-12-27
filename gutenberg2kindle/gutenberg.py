@@ -1,5 +1,6 @@
 """Auxiliary functions to connect to Project Gutenberg's library"""
 
+from contextlib import ExitStack
 from io import BytesIO
 from typing import Final, Optional
 
@@ -11,6 +12,7 @@ from gutenberg2kindle.config import (
     FORMAT_NO_IMAGES,
     SETTINGS_FORMAT,
     get_config,
+    get_size_limit_in_mb,
 )
 
 GUTENBERG_BOOK_WITH_IMAGES_BASE_URL: Final[
@@ -19,6 +21,11 @@ GUTENBERG_BOOK_WITH_IMAGES_BASE_URL: Final[
 GUTENBERG_BOOK_BASE_URL: Final[str] = "https://www.gutenberg.org/ebooks/{book_id}.epub"
 
 REQUESTS_TIMEOUT: Final[int] = 10
+DOWNLOAD_CHUNK_SIZE: Final[int] = 64 * 1024
+
+
+class BookTooLargeError(ValueError):
+    """The downloaded book exceeds the attachment size limit."""
 
 
 def download_book(book_id: int) -> Optional[BytesIO]:
@@ -52,17 +59,25 @@ def download_book(book_id: int) -> Optional[BytesIO]:
 
 def fetch_book_from_url(book_url: str) -> Optional[BytesIO]:
     """
-    Given a Gutenberg book URL, fetches the content
-    of the book into memory and returns it wrapped in a BytesIO
-    instance
+    Stream a book into memory, raising BookTooLargeError as soon as the
+    downloaded content exceeds the attachment limit.
     """
 
-    response = requests.get(book_url, timeout=REQUESTS_TIMEOUT)
-    if response.status_code != 200:
+    limit = get_size_limit_in_mb() * 1024 * 1024
+    try:
+        with ExitStack() as cleanup:
+            book = cleanup.enter_context(BytesIO())
+            with requests.get(
+                book_url, timeout=REQUESTS_TIMEOUT, stream=True
+            ) as response:
+                if response.status_code != 200:
+                    return None
+                for chunk in response.iter_content(chunk_size=DOWNLOAD_CHUNK_SIZE):
+                    if book.tell() + len(chunk) > limit:
+                        raise BookTooLargeError
+                    book.write(chunk)
+            book.seek(0)
+            cleanup.pop_all()  # The caller owns the completed book.
+            return book
+    except requests.RequestException:
         return None
-    book_content = response.content
-
-    memory_bytes = BytesIO()
-    memory_bytes.write(book_content)
-    memory_bytes.seek(0)
-    return memory_bytes

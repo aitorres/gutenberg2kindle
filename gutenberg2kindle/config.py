@@ -108,3 +108,10 @@ def interactive_config() -> None:
             print(f"Keeping current value of `{current_value}` for `{setting_name}`")
 
     print("Config updated successfully!")
+
+
+def get_size_limit_in_mb() -> int:
+    """Use the same size limit for streamed downloads and email attachments."""
+    limit = settings.get(SETTINGS_SIZE_LIMIT_IN_MB, DEFAULT_MAX_SIZE_IN_MB)
+    assert isinstance(limit, int)
+    return limit

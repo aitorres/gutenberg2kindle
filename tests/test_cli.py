@@ -261,7 +261,8 @@ def test_main_send_handler_if_email_cant_be_sent(
     Unit tests for the `send` handler of the CLI when the email can't be sent
     """
     monkeypatch.setattr(cli, "setup_settings", lambda: None)
-    monkeypatch.setattr(cli, "download_book", lambda _: BytesIO(b"book content"))
+    book = BytesIO(b"book content")
+    monkeypatch.setattr(cli, "download_book", lambda _: book)
     monkeypatch.setattr("getpass.getpass", _getpass_mock)
 
     def _send_book_monkeypatch(book_id: int, book: BytesIO, password: str) -> None:
@@ -289,6 +290,7 @@ def test_main_send_handler_if_email_cant_be_sent(
             "Please validate your current config.\n"
             "Server error message: smtp error!\n"
         )
+        assert book.closed
 
 
 def test_main_send_handler_if_email_is_sent(

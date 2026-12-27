@@ -17,7 +17,7 @@ from gutenberg2kindle.config import (
     setup_settings,
 )
 from gutenberg2kindle.email import send_book
-from gutenberg2kindle.gutenberg import download_book
+from gutenberg2kindle.gutenberg import BookTooLargeError, download_book
 
 COMMAND_SEND: Final[str] = "send"
 COMMAND_GET_CONFIG: Final[str] = "get-config"
@@ -133,7 +133,12 @@ def handle_book_download(book_ids: list[int], ignore_errors: bool) -> None:
     password = getpass.getpass("Please enter your SMTP password: ")
 
     for book_id in book_ids:
-        book = download_book(book_id)
+        try:
+            book = download_book(book_id)
+        except BookTooLargeError:
+            print(f"Book `{book_id}` could not be sent, please check its file size.")
+            books_amount -= 1
+            continue
 
         if book is None:
             print(f"Book `{book_id}` could not be downloaded!")
@@ -146,7 +151,8 @@ def handle_book_download(book_ids: list[int], ignore_errors: bool) -> None:
 
         print(f"Sending book `{book_id}`...")
         try:
-            sent: bool = send_book(book_id, book, password)
+            with book:
+                sent: bool = send_book(book_id, book, password)
         except socket.error as err:  # pylint: disable=no-member
             print(
                 "SMTP credentials are invalid! "
@@ -154,8 +160,6 @@ def handle_book_download(book_ids: list[int], ignore_errors: bool) -> None:
                 f"Server error message: {err}"
             )
             sys.exit(1)
-        else:
-            book.close()
 
         if sent:
             print(f"Book `{book_id}` sent!")
