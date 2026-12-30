@@ -6,6 +6,7 @@ import argparse
 import getpass
 import socket
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from typing import Final, Optional, Union
 
 from gutenberg2kindle import __version__
@@ -31,6 +32,17 @@ AVAILABLE_COMMANDS: Final[list[str]] = [
     COMMAND_INTERACTIVE_CONFIG,
     COMMAND_VERSION,
 ]
+
+
+def positive_int(value: str) -> int:
+    """argparse type for an integer greater than or equal to 1."""
+    try:
+        parsed = int(value)
+    except ValueError as err:
+        raise argparse.ArgumentTypeError(f"invalid int value: '{value}'") from err
+    if parsed < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return parsed
 
 
 def get_parser() -> argparse.ArgumentParser:
@@ -95,6 +107,17 @@ def get_parser() -> argparse.ArgumentParser:
             "multiple books at once. Default is false."
         ),
     )
+    parser.add_argument(
+        "--workers",
+        "-w",
+        metavar="WORKERS",
+        type=positive_int,
+        default=1,
+        help=(
+            "Number of books to download and send in parallel when multiple "
+            "book IDs are given. Default is 1 (one book at a time)."
+        ),
+    )
     parser.set_defaults(ignore_errors=False)
 
     return parser
@@ -121,7 +144,27 @@ def print_settings(
         print(setting_or_dict)
 
 
-def handle_book_download(book_ids: list[int], ignore_errors: bool) -> None:
+def _download_and_send(book_id: int, password: str) -> tuple[str, Optional[Exception]]:
+    """Download and send one book, returning its outcome for the main thread to report."""
+    book = download_book(book_id)
+
+    if book is None:
+        return "download_failed", None
+
+    print(f"Sending book `{book_id}`...")
+    try:
+        sent: bool = send_book(book_id, book, password)
+    except socket.error as err:  # pylint: disable=no-member
+        return "smtp_error", err
+    finally:
+        book.close()
+
+    return ("sent" if sent else "send_failed"), None
+
+
+def handle_book_download(
+    book_ids: list[int], ignore_errors: bool, workers: int = 1
+) -> None:
     """
     Given a list of book IDs, downloads and sends the books
     using the current tool config
@@ -132,36 +175,47 @@ def handle_book_download(book_ids: list[int], ignore_errors: bool) -> None:
     # request password
     password = getpass.getpass("Please enter your SMTP password: ")
 
-    for book_id in book_ids:
-        book = download_book(book_id)
+    def process_result(book_id: int, outcome: str, error: Optional[Exception]) -> None:
+        nonlocal books_amount
 
-        if book is None:
+        if outcome == "download_failed":
             print(f"Book `{book_id}` could not be downloaded!")
             books_amount -= 1
 
             if ignore_errors:
                 print(f"Skipping book `{book_id}`...")
-                continue
+                return
             sys.exit(1)
 
-        print(f"Sending book `{book_id}`...")
-        try:
-            sent: bool = send_book(book_id, book, password)
-        except socket.error as err:  # pylint: disable=no-member
+        if outcome == "smtp_error":
             print(
                 "SMTP credentials are invalid! "
                 "Please validate your current config.\n"
-                f"Server error message: {err}"
+                f"Server error message: {error}"
             )
             sys.exit(1)
-        else:
-            book.close()
 
-        if sent:
+        if outcome == "sent":
             print(f"Book `{book_id}` sent!")
         else:
             print(f"Book `{book_id}` could not be sent, please check its file size.")
             books_amount -= 1
+
+    if workers <= 1 or len(book_ids) <= 1:
+        for book_id in book_ids:
+            outcome, error = _download_and_send(book_id, password)
+            process_result(book_id, outcome, error)
+    else:
+        with ThreadPoolExecutor(max_workers=min(workers, len(book_ids))) as pool:
+            futures = [pool.submit(_download_and_send, book_id, password) for book_id in book_ids]
+            for book_id, future in zip(book_ids, futures):
+                try:
+                    outcome, error = future.result()
+                except BaseException:
+                    for pending in futures:
+                        pending.cancel()
+                    raise
+                process_result(book_id, outcome, error)
 
     if books_amount > 1:
         print(f"{books_amount} books sent successfully!")
@@ -184,10 +238,11 @@ def main() -> None:
     name: Optional[str] = args.name
     value: Optional[str] = args.value
     ignore_errors: bool = args.ignore_errors
+    workers: int = args.workers
 
     if command == COMMAND_SEND:
         book_id_list: list[int] = args.book_id
-        handle_book_download(book_id_list, ignore_errors)
+        handle_book_download(book_id_list, ignore_errors, workers)
 
     elif command == COMMAND_GET_CONFIG:
         print_settings(get_config(name))

@@ -59,6 +59,12 @@ gutenberg2kindle send -b <first book id> [<second book id> <third book id>...]
 gutenberg2kindle send -i -b <first book id> [<second book id> <third book id>...]
 ```
 
+To download and email several books in parallel, pass the number of workers with `-w` / `--workers` (default is 1):
+
+```bash
+gutenberg2kindle send -w 3 -b <first book id> <second book id> <third book id>
+```
+
 Note that, if using Gmail as your SMTP server, you might need to set up an [App Password](https://support.google.com/accounts/answer/185833) to use instead of your regular password.
 
 ## Contributing

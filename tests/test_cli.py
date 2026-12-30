@@ -389,3 +389,65 @@ def test_main_send_handler_max_file_size_limit(
             "Book `9876` sent!\n"
             "2 books sent successfully!\n"
         )
+
+
+def test_get_parser_workers_option() -> None:
+    """The --workers option accepts positive integers only."""
+    parser = cli.get_parser()
+    args = parser.parse_args(["send", "--book-id", "1234", "5678", "--workers", "3"])
+    assert args.workers == 3
+    assert parser.parse_args(["send"]).workers == 1
+
+    with pytest.raises(SystemExit):
+        parser.parse_args(["send", "--workers", "0"])
+    with pytest.raises(SystemExit):
+        parser.parse_args(["send", "--workers", "many"])
+
+
+def test_handle_book_download_runs_books_in_parallel(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture
+) -> None:
+    """With workers > 1, downloads overlap instead of running one after another."""
+    import threading
+
+    barrier = threading.Barrier(2, timeout=5)
+    downloaded: list[int] = []
+
+    def _download_book(book_id: int) -> BytesIO:
+        downloaded.append(book_id)
+        barrier.wait()
+        return BytesIO(b"test")
+
+    monkeypatch.setattr(cli, "download_book", _download_book)
+    monkeypatch.setattr("getpass.getpass", _getpass_mock)
+    monkeypatch.setattr(cli, "send_book", lambda *_: True)
+
+    cli.handle_book_download([1234, 5678], False, workers=2)
+
+    out, _ = capfd.readouterr()
+    assert sorted(downloaded) == [1234, 5678]
+    assert "Book `1234` sent!" in out
+    assert "Book `5678` sent!" in out
+    assert out.endswith("2 books sent successfully!\n")
+
+
+def test_main_send_handler_passes_workers(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture
+) -> None:
+    """The send command forwards --workers to handle_book_download."""
+    calls: list[tuple[list[int], bool, int]] = []
+
+    def _handle(book_ids: list[int], ignore_errors: bool, workers: int) -> None:
+        calls.append((book_ids, ignore_errors, workers))
+
+    monkeypatch.setattr(cli, "setup_settings", lambda: None)
+    monkeypatch.setattr(cli, "handle_book_download", _handle)
+
+    with patch.object(
+        sys,
+        "argv",
+        ["gutenberg2kindle", "send", "-w", "2", "-b", "1234", "5678"],
+    ):
+        cli.main()
+
+    assert calls == [([1234, 5678], False, 2)]
