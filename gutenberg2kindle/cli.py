@@ -129,7 +129,7 @@ def format_setting(name: str, value: Union[str, int]) -> str:
 
 
 def print_settings(
-    setting_or_dict: Union[str, int, dict[str, Union[str, int]]]
+    setting_or_dict: Union[str, int, dict[str, Union[str, int]]],
 ) -> None:
     """
     Auxiliary function that prints the current settings, passed as a
@@ -162,6 +162,35 @@ def _download_and_send(book_id: int, password: str) -> tuple[str, Optional[Excep
     return ("sent" if sent else "send_failed"), None
 
 
+def _process_result(
+    book_id: int, outcome: str, error: Optional[Exception], ignore_errors: bool
+) -> int:
+    """Report one result and return its contribution to the sent count."""
+
+    if outcome == "download_failed":
+        print(f"Book `{book_id}` could not be downloaded!")
+
+        if ignore_errors:
+            print(f"Skipping book `{book_id}`...")
+            return 0
+        sys.exit(1)
+
+    if outcome == "smtp_error":
+        print(
+            "SMTP credentials are invalid! "
+            "Please validate your current config.\n"
+            f"Server error message: {error}"
+        )
+        sys.exit(1)
+
+    if outcome == "sent":
+        print(f"Book `{book_id}` sent!")
+        return 1
+
+    print(f"Book `{book_id}` could not be sent, please check its file size.")
+    return 0
+
+
 def handle_book_download(
     book_ids: list[int], ignore_errors: bool, workers: int = 1
 ) -> None:
@@ -170,52 +199,30 @@ def handle_book_download(
     using the current tool config
     """
 
-    books_amount = len(book_ids)
+    books_amount = 0
 
     # request password
     password = getpass.getpass("Please enter your SMTP password: ")
 
-    def process_result(book_id: int, outcome: str, error: Optional[Exception]) -> None:
-        nonlocal books_amount
-
-        if outcome == "download_failed":
-            print(f"Book `{book_id}` could not be downloaded!")
-            books_amount -= 1
-
-            if ignore_errors:
-                print(f"Skipping book `{book_id}`...")
-                return
-            sys.exit(1)
-
-        if outcome == "smtp_error":
-            print(
-                "SMTP credentials are invalid! "
-                "Please validate your current config.\n"
-                f"Server error message: {error}"
-            )
-            sys.exit(1)
-
-        if outcome == "sent":
-            print(f"Book `{book_id}` sent!")
-        else:
-            print(f"Book `{book_id}` could not be sent, please check its file size.")
-            books_amount -= 1
-
     if workers <= 1 or len(book_ids) <= 1:
         for book_id in book_ids:
             outcome, error = _download_and_send(book_id, password)
-            process_result(book_id, outcome, error)
+            books_amount += _process_result(book_id, outcome, error, ignore_errors)
     else:
         with ThreadPoolExecutor(max_workers=min(workers, len(book_ids))) as pool:
-            futures = [pool.submit(_download_and_send, book_id, password) for book_id in book_ids]
-            for book_id, future in zip(book_ids, futures):
-                try:
+            futures = [
+                pool.submit(_download_and_send, book_id, password)
+                for book_id in book_ids
+            ]
+            try:
+                for book_id, future in zip(book_ids, futures):
                     outcome, error = future.result()
-                except BaseException:
-                    for pending in futures:
-                        pending.cancel()
-                    raise
-                process_result(book_id, outcome, error)
+                    books_amount += _process_result(
+                        book_id, outcome, error, ignore_errors
+                    )
+            finally:
+                for pending in futures:
+                    pending.cancel()
 
     if books_amount > 1:
         print(f"{books_amount} books sent successfully!")

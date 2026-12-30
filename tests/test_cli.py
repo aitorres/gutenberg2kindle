@@ -451,3 +451,20 @@ def test_main_send_handler_passes_workers(
         cli.main()
 
     assert calls == [([1234, 5678], False, 2)]
+
+
+def test_parallel_download_skips_failed_book(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture
+) -> None:
+    """Failed downloads are excluded from the success count with --ignore-errors."""
+    monkeypatch.setattr("getpass.getpass", _getpass_mock)
+    monkeypatch.setattr(
+        cli, "download_book", lambda book_id: None if book_id == 2 else BytesIO(b"test")
+    )
+    monkeypatch.setattr(cli, "send_book", lambda *_: True)
+
+    cli.handle_book_download([1, 2, 3], True, workers=2)
+
+    out, _ = capfd.readouterr()
+    assert "Skipping book `2`..." in out
+    assert out.endswith("2 books sent successfully!\n")
