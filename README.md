@@ -6,7 +6,7 @@ A small Python tool to download and send ebooks from Project Gutenberg to a Kind
 
 `gutenberg2kindle` is a small command-line interface tool that aims to automatically download an `.epub` book from [Project Gutenberg](https://www.gutenberg.org/)'s library of free books in the public domain, and then send the ebook's file to a Kindle email address (although, generally, it can be sent to any email address), with just one command.
 
-The book is sent through a SMTP server with TLS, requiring the user to configure the server settings beforehand via tool commands.
+Configure your SMTP server before sending a book. The default port (465) uses implicit TLS. Other ports, including 587, use STARTTLS.
 
 ## Installation
 
@@ -57,6 +57,12 @@ You can send multiple books at the same time in the same run, the `-b` / `--book
 ```bash
 gutenberg2kindle send -b <first book id> [<second book id> <third book id>...]
 gutenberg2kindle send -i -b <first book id> [<second book id> <third book id>...]
+```
+
+Books larger than 15 MiB are skipped by default. To change the limit, for example to 10 MiB, run:
+
+```bash
+gutenberg2kindle set-config --name size_limit_in_mb --value 10
 ```
 
 Note that, if using Gmail as your SMTP server, you might need to set up an [App Password](https://support.google.com/accounts/answer/185833) to use instead of your regular password.

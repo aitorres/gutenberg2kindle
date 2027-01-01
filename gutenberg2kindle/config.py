@@ -2,6 +2,7 @@
 Auxiliary functions to handle user configuration for `gutenberg2kindle`
 """
 
+from configparser import RawConfigParser
 from typing import Final, Optional, Union
 
 import usersettings
@@ -12,13 +13,6 @@ SETTINGS_SENDER_EMAIL: Final[str] = "sender_email"
 SETTINGS_KINDLE_EMAIL: Final[str] = "kindle_email"
 SETTINGS_FORMAT: Final[str] = "format"
 SETTINGS_SIZE_LIMIT_IN_MB: Final[str] = "size_limit_in_mb"
-AVAILABLE_SETTINGS: Final[list[str]] = [
-    SETTINGS_SMTP_SERVER,
-    SETTINGS_SMTP_PORT,
-    SETTINGS_SENDER_EMAIL,
-    SETTINGS_KINDLE_EMAIL,
-    SETTINGS_FORMAT,
-]
 
 FORMAT_IMAGES: Final[str] = "images"
 FORMAT_NO_IMAGES: Final[str] = "no_images"
@@ -30,23 +24,37 @@ VALID_FORMATS: Final[list[str]] = [
 ]
 
 DEFAULT_MAX_SIZE_IN_MB: Final[int] = 15
+DEFAULT_SETTINGS: Final[dict[str, Union[str, int]]] = {
+    SETTINGS_SMTP_SERVER: "",
+    SETTINGS_SMTP_PORT: 465,
+    SETTINGS_SENDER_EMAIL: "",
+    SETTINGS_KINDLE_EMAIL: "",
+    SETTINGS_FORMAT: FORMAT_AUTO,
+    SETTINGS_SIZE_LIMIT_IN_MB: DEFAULT_MAX_SIZE_IN_MB,
+}
+AVAILABLE_SETTINGS: Final[list[str]] = list(DEFAULT_SETTINGS)
 
 settings: usersettings.Settings = usersettings.Settings("gutenberg2kindle")
 
 
-def setup_settings() -> None:
-    """
-    Sets up and returns an instance of the `usersettings.Settings` model
-    with values for all the required settings used in the project
-    """
+def _parse_value(name: str, value: Union[str, int]) -> Union[str, int]:
+    """Keep numeric settings as integers in both CLI and file-based input."""
+    if isinstance(DEFAULT_SETTINGS.get(name), int):
+        return int(value)
+    return value
 
-    settings.add_setting(SETTINGS_SMTP_SERVER, str, "")
-    settings.add_setting(SETTINGS_SMTP_PORT, int, 465)
-    settings.add_setting(SETTINGS_SENDER_EMAIL, str, "")
-    settings.add_setting(SETTINGS_KINDLE_EMAIL, str, "")
-    settings.add_setting(SETTINGS_FORMAT, str, FORMAT_AUTO)
-    settings.add_setting(SETTINGS_SIZE_LIMIT_IN_MB, int, DEFAULT_MAX_SIZE_IN_MB)
-    settings.load_settings()
+
+def setup_settings() -> None:
+    """Load the saved settings over the defaults, including older config files."""
+    # usersettings 1.1.5 calls readfp(), removed in Python 3.12. Keep its
+    # file location and writer, but read the same INI file with configparser.
+    parser = RawConfigParser()
+    parser.read(settings.settings_file)
+    settings.clear()
+    settings.update(DEFAULT_SETTINGS)
+    if parser.has_section("settings"):
+        for name, value in parser.items("settings"):
+            settings[name] = _parse_value(name, value)
 
 
 def get_config(name: Optional[str] = None) -> Union[usersettings.Settings, int, str]:
@@ -80,7 +88,7 @@ def set_config(name: str, value: Union[int, str]) -> None:
             f"`{value}` is not a valid format " f"(expected one of: {VALID_FORMATS})"
         )
 
-    settings[name] = value
+    settings[name] = _parse_value(name, value)
     settings.save_settings()
 
 
@@ -98,10 +106,7 @@ def interactive_config() -> None:
         )
 
         if possible_new_value:
-            if setting_name == SETTINGS_SMTP_PORT:
-                set_config(setting_name, int(possible_new_value))
-            else:
-                set_config(setting_name, possible_new_value)
+            set_config(setting_name, possible_new_value)
 
             print(f"Value for `{setting_name}` set to `{possible_new_value}`")
         else:

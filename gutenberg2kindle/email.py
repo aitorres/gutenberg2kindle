@@ -69,8 +69,15 @@ def send_book(book_id: int, book_in_memory: BytesIO, password: str) -> bool:
     # send email
     text = message.as_string()
     context = ssl.create_default_context()
-    with smtplib.SMTP(smtp_server, port) as server:
-        server.starttls(context=context)
+    implicit_tls = port == smtplib.SMTP_SSL_PORT
+    connection = (
+        smtplib.SMTP_SSL(smtp_server, port, context=context)
+        if implicit_tls
+        else smtplib.SMTP(smtp_server, port)
+    )
+    with connection as server:
+        if not implicit_tls:
+            server.starttls(context=context)
         server.login(sender_email, password)
         server.sendmail(sender_email, kindle_email, text)
 
